@@ -1,0 +1,1491 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Squido VR</title>
+<style>
+body{margin:0;overflow:hidden;font-family:sans-serif}
+#ui{position:fixed;top:20px;width:100%;text-align:center}
+button{font-size:24px;padding:12px 30px}
+#ui{top:0;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  color:#fff;background:linear-gradient(#7fe0ff,#1479b8 45%,#04213f)}
+h1{font:900 64px 'Comic Sans MS','Chalkboard SE',cursive;color:#ff6fb5;-webkit-text-stroke:3px #fff;
+  text-shadow:0 6px 0 #7a1f55;margin:0;z-index:1}
+h1 span{display:inline-block;animation:bob 1.2s ease-in-out infinite alternate}
+@keyframes bob{to{transform:translateY(-14px)}}
+.bubble{position:absolute;bottom:-60px;border:2px solid #fff;border-radius:50%;opacity:.5;animation:rise linear infinite}
+@keyframes rise{to{transform:translateY(-110vh)}}
+#bar{width:260px;height:18px;border:2px solid #fff;border-radius:12px;margin:30px;overflow:hidden;z-index:1}
+#bar div{height:100%;background:#fff;animation:fill 3s linear forwards;width:0}
+@keyframes fill{to{width:100%}}
+#menu{display:none;text-align:center;z-index:1}
+</style>
+</head>
+<body>
+<div id="ui"><h1 id="title"></h1><p id="ver" style="font:bold 24px sans-serif;z-index:1;margin:30px 0 0"></p><div id="bar"><div></div></div><div id="menu"><p><input id="code" maxlength="8" placeholder="ROOM CODE" style="font-size:24px;width:8em;text-align:center"></p><p id="status">Same code = same room. Leave blank to play alone.</p><button id="vr">Enter VR</button></div></div>
+<script>
+const VERSION = 26; // raise this by 1 with every update
+document.getElementById('ver').textContent = 'Version ' + VERSION;
+[...'Squido VR'].forEach((c, i) => {
+  const e = document.createElement('span');
+  e.textContent = c === ' ' ? '\u00a0' : c;
+  e.style.animationDelay = i * 0.1 + 's';
+  document.getElementById('title').appendChild(e);
+});
+for (let i = 0; i < 25; i++) {
+  const b = document.createElement('i'), size = 10 + Math.random() * 40;
+  b.className = 'bubble';
+  b.style.cssText = `left:${Math.random() * 100}%;width:${size}px;height:${size}px;` +
+    `animation-duration:${4 + Math.random() * 6}s;animation-delay:${-Math.random() * 8}s`;
+  document.getElementById('ui').appendChild(b);
+}
+setTimeout(() => {
+  document.getElementById('bar').style.display = 'none';
+  document.getElementById('ver').style.display = 'none';
+  document.getElementById('menu').style.display = 'block';
+}, 3000);
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/objects/Reflector.js"></script>
+<script>
+const V = () => new THREE.Vector3();
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x87ceeb);
+const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.05, 400);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.xr.setFramebufferScaleFactor(0.85); // slightly lower resolution, smoother game
+renderer.setSize(innerWidth, innerHeight);
+renderer.xr.enabled = true;
+document.body.appendChild(renderer.domElement);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x446644, 1));
+const sun = new THREE.DirectionalLight(0xffffff, 0.5);
+sun.position.set(3, 8, 4);
+scene.add(sun);
+
+// The "rig" is your body. Moving it moves you.
+const rig = new THREE.Group();
+rig.add(camera);
+scene.add(rig);
+
+// LEVEL: add more blocks here! (width, height, depth, x, y, z, color)
+const blocks = [];
+function block(w, h, d, x, y, z, color) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d),
+    new THREE.MeshLambertMaterial({ color }));
+  m.position.set(x, y, z);
+  scene.add(m);
+  blocks.push(new THREE.Box3().setFromObject(m));
+}
+// FISH TANK: sand, glass walls, decorations
+scene.background = new THREE.Color(0x2b1d16);
+block(20, 1, 20, 0, -0.5, 0, 0xd9c27e);
+for (const [w, d, x, z] of [[20, 0.5, 0, -10.25], [20, 0.5, 0, 10.25], [0.5, 8.5, -10.25, -5.75], [0.5, 8.5, -10.25, 5.75], [0.5, 20, 10.25, 0]]) {
+  block(w, 6, d, x, 3, z, 0x7fd4e8);
+  const glass = scene.children[scene.children.length - 1].material;
+  glass.transparent = true; glass.opacity = 0.18;
+}
+// castle
+block(1, 3, 1, -2, 1.5, -4, 0x999999);
+block(1, 3, 1, 0, 1.5, -4, 0x999999);
+block(1, 1.8, 0.6, -1, 0.9, -4, 0x808080);
+// rocks, treasure chest, sunken log
+block(1.5, 0.8, 1.2, 3, 0.4, -2, 0x666a70);
+block(0.9, 1.6, 0.9, 4, 0.8, -3, 0x55595f);
+block(1, 0.6, 0.6, -3.5, 0.3, 1, 0x7a4a1e);
+block(1.05, 0.15, 0.65, -3.5, 0.65, 1, 0xf2c230);
+block(3, 0.5, 0.5, 2.5, 0.25, 3, 0x6b4423);
+
+function shape(geo, color, x, y, z, parent = scene) {
+  const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color }));
+  m.position.set(x, y, z);
+  parent.add(m);
+  return m;
+}
+const rand = (a, b) => a + Math.random() * (b - a);
+// seaweed and pebbles, drawn in batches so the game runs faster
+function scatter(geo, color, count, place) {
+  const m = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ color }), count);
+  const o = new THREE.Object3D();
+  for (let i = 0; i < count; i++) {
+    place(o);
+    o.updateMatrix();
+    m.setMatrixAt(i, o.matrix);
+  }
+  m.frustumCulled = false;
+  scene.add(m);
+}
+scatter(new THREE.ConeGeometry(0.1, 1, 5), 0x1f9e4a, 40, o => {
+  const h = rand(0.5, 2.5);
+  o.scale.set(1, h, 1);
+  o.position.set(rand(-9.5, 9.5), h / 2, rand(-9.5, 9.5));
+});
+for (const color of [0xff6f91, 0x8e7dff, 0xffffff])
+  scatter(new THREE.SphereGeometry(0.09, 5, 4), color, 20,
+    o => o.position.set(rand(-9.8, 9.8), 0.04, rand(-9.8, 9.8)));
+// little fish
+const fish = [];
+for (let i = 0; i < 15; i++) {
+  const f = new THREE.Group();
+  const color = [0xff8c1a, 0xffe135, 0xff4d6d, 0x4dd2ff][i % 4];
+  shape(new THREE.SphereGeometry(0.15, 10, 8), color, 0, 0, 0, f).scale.set(1.5, 1, 0.6);
+  shape(new THREE.ConeGeometry(0.13, 0.2, 4), color, -0.3, 0, 0, f).rotation.z = -Math.PI / 2;
+  for (const z of [-0.09, 0.09]) shape(new THREE.SphereGeometry(0.025, 6, 5), 0x000000, 0.14, 0.04, z, f);
+  scene.add(f);
+  fish.push({ f, r: rand(1.5, 9), y: rand(0.8, 5), a: rand(0, 6.3), v: rand(0.15, 0.5) });
+}
+function swim(dt) {
+  for (let i = 1; i < bubbleSpots.length; i += 3) bubbleSpots[i] = (bubbleSpots[i] + dt * 0.6) % 5.4;
+  bubbleGeo.attributes.position.needsUpdate = true;
+  for (const q of fish) {
+    q.a += q.v * dt;
+    q.f.position.set(Math.cos(q.a) * q.r, q.y + Math.sin(q.a * 3) * 0.15, Math.sin(q.a) * q.r);
+    q.f.rotation.y = -q.a - Math.PI / 2;
+  }
+}
+
+const HAND = 0.08;
+const hands = [0, 1].map(i => {
+  const grip = renderer.xr.getControllerGrip(i);
+  grip.add(new THREE.Mesh(new THREE.SphereGeometry(HAND, 16, 12),
+    new THREE.MeshLambertMaterial({ color: 0xff5fae })));
+  for (let j = 0; j < 4; j++) {
+    const finger = new THREE.Group();
+    finger.position.set((j - 1.5) * 0.038, 0, -0.05);
+    finger.rotation.y = -(j - 1.5) * 0.25;
+    const skin = () => new THREE.MeshLambertMaterial({ color: 0xff5fae });
+    const bone = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.022, 0.1, 10), skin());
+    bone.rotation.x = -Math.PI / 2;
+    bone.position.z = -0.05;
+    const tip = new THREE.Mesh(new THREE.SphereGeometry(0.016, 10, 8), skin());
+    tip.position.z = -0.1;
+    const pad = new THREE.Mesh(new THREE.TorusGeometry(0.009, 0.004, 6, 10),
+      new THREE.MeshLambertMaterial({ color: 0xffffff }));
+    pad.rotation.x = Math.PI / 2;
+    pad.position.set(0, -0.02, -0.06);
+    finger.add(bone, tip, pad);
+    grip.add(finger);
+  }
+  grip.visible = false;
+  rig.add(grip);
+  return { grip, anchor: null, normal: V() };
+});
+
+// SQUID ARMS with suction cups
+const CUP = new THREE.TorusGeometry(0.017, 0.007, 6, 10);
+function cup(parent) {
+  const m = new THREE.Mesh(CUP, new THREE.MeshLambertMaterial({ color: 0xffffff }));
+  m.rotation.x = Math.PI / 2;
+  parent.add(m);
+  return m;
+}
+hands.forEach(h => {
+  for (const [x, z] of [[-0.03, -0.02], [0.03, -0.02], [0, 0.035]]) cup(h.grip).position.set(x, -0.078, z);
+  h.grip.addEventListener('connected', e => h.source = e.data);
+});
+function makeArm() {
+  const g = new THREE.Group();
+  const geo = new THREE.CylinderGeometry(0.042, 0.062, 1, 12);
+  geo.rotateX(Math.PI / 2); // lie along the direction it points
+  g.add(new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: 0xff5fae })));
+  for (let i = 0; i < 5; i++) cup(g);
+  g.visible = false;
+  return g;
+}
+// stretch an arm from the shoulder to the hand
+function setArm(arm, headPos, headQuat, hand, side) {
+  const yaw = new THREE.Euler().setFromQuaternion(headQuat, 'YXZ').y;
+  const from = new THREE.Vector3(side * 0.17, -0.3, 0.03)
+    .applyAxisAngle(new THREE.Vector3(0, 1, 0), yaw).add(headPos);
+  const tube = arm.children[0];
+  tube.position.copy(from).lerp(hand, 0.5);
+  tube.scale.z = Math.max(from.distanceTo(hand), 0.01);
+  tube.lookAt(tube.position.clone().add(hand).sub(from).add(arm.parent.position));
+  for (let i = 1; i <= 5; i++) {
+    arm.children[i].position.copy(from).lerp(hand, i / 6);
+    arm.children[i].position.y -= 0.055 - i * 0.004;
+  }
+  arm.visible = true;
+}
+const arms = hands.map(() => { const a = makeArm(); rig.add(a); return a; });
+// -1 is left, 1 is right
+const sideOf = (h, i) => h.source && h.source.handedness === 'left' ? -1
+  : h.source && h.source.handedness === 'right' ? 1 : i ? -1 : 1;
+function moveArms() {
+  hands.forEach((h, i) => {
+    arms[i].visible = false;
+    if (h.grip.visible) setArm(arms[i], camera.position, camera.quaternion, h.grip.position, sideOf(h, i));
+  });
+}
+
+// Is a ball touching a block? If so, give the nearest free spot and direction.
+function hit(p, r) {
+  for (const b of blocks) {
+    const c = b.clampPoint(p, V());
+    const n = p.clone().sub(c);
+    const dist = n.length();
+    if (dist >= r) continue;
+    if (dist > 0.0001) n.divideScalar(dist);
+    else { // center is inside the block: leave by the closest side
+      let best = Infinity;
+      for (const a of ['x', 'y', 'z']) for (const s of [-1, 1]) {
+        const d = Math.abs((s < 0 ? b.min[a] : b.max[a]) - p[a]);
+        if (d < best) { best = d; n.set(0, 0, 0); n[a] = s; c.copy(p); c[a] = s < 0 ? b.min[a] : b.max[a]; }
+      }
+    }
+    return { point: c.addScaledVector(n, r), normal: n };
+  }
+  return null;
+}
+
+// HOUSE with a doorway on the side facing your spawn
+block(0.2, 3, 3.5, 9.7, 1.5, -7.75, 0xb5651d);  // back wall
+block(4, 3, 0.2, 7.7, 1.5, -9.5, 0xc97b3a);      // side wall
+block(4, 3, 0.2, 7.7, 1.5, -6.0, 0xc97b3a);     // side wall
+block(0.2, 3, 1.2, 5.7, 1.5, -8.9, 0xb5651d);  // left of door
+block(0.2, 3, 0.7, 5.7, 1.5, -6.35, 0xb5651d);  // right of door
+block(0.2, 1, 1.6, 5.7, 2.5, -7.5, 0xb5651d);     // above door
+block(4.4, 0.2, 3.9, 7.7, 3.1, -7.75, 0x8b2e2e); // roof
+
+// WARDROBE: touch TOP or BOTTOM, then touch a ball to color that part
+block(0.4, 0.5, 2, 9.1, 0.25, -7.75, 0x333344);
+const pads = [0xff6fb5, 0x8e44ff, 0x2ecc71, 0x3498db, 0xffd21f, 0x3b2618].map((color, i) =>
+  shape(new THREE.SphereGeometry(0.12, 16, 12), color, 9.1, 0.65, -8.5 + i * 0.3));
+block(0.1, 2, 2.3, 9.55, 1, -7.75, 0x8d5a2b);   // wardrobe back
+block(0.6, 2, 0.1, 9.3, 1, -8.95, 0x6b4423);    // wardrobe sides
+block(0.6, 2, 0.1, 9.3, 1, -6.55, 0x6b4423);
+block(0.6, 0.1, 2.5, 9.3, 2.05, -7.75, 0x6b4423); // wardrobe top
+const wardrobeSign = panel('WARDROBE', 1.4, 0.3);
+wardrobeSign.position.set(8.98, 2.27, -7.75);
+wardrobeSign.rotation.y = -Math.PI / 2;
+scene.add(wardrobeSign);
+let wearing = 'top'; // which part the balls will color
+const glowFrame = shape(new THREE.BoxGeometry(0.02, 0.29, 0.66), 0xffd21f, 9.34, 1.25, -8.15);
+const partButtons = [['top', 'TOP', -8.15], ['bottom', 'BOTTOM', -7.35]].map(([name, text, z]) => {
+  const b = panel(text, 0.6, 0.23);
+  b.position.set(9.3, 1.25, z);
+  b.rotation.y = -Math.PI / 2;
+  scene.add(b);
+  return { name, mesh: b };
+});
+const colors = { top: 0xff5fae, bottom: 0xff5fae };
+// recolor everything except the white and black bits
+function tint(root, hex) {
+  root.traverse(o => {
+    if (!o.material || !o.material.color) return;
+    const now = o.material.color.getHex();
+    if (now !== 0xffffff && now !== 0) o.material.color.setHex(hex);
+  });
+}
+function colorStation() {
+  for (const h of hands) {
+    if (!h.grip.visible) continue;
+    const p = h.grip.position.clone().add(rig.position);
+    for (const b of partButtons) {
+      const at = b.mesh.position;
+      if (wearing !== b.name && Math.abs(p.x - at.x) < 0.15 && Math.abs(p.y - at.y) < 0.13 && Math.abs(p.z - at.z) < 0.3) {
+        wearing = b.name;
+        glowFrame.position.z = at.z;
+        sfx('click');
+      }
+    }
+    for (const pad of pads) {
+      const hex = pad.material.color.getHex();
+      if (colors[wearing] === hex || p.distanceTo(pad.position) >= 0.2) continue;
+      colors[wearing] = hex;
+      sfx('click');
+      if (wearing === 'top') tint(avatar.children[0], hex); // head and fins
+      else for (const part of [...avatar.children.slice(1), ...hands.map(x => x.grip), ...arms]) tint(part, hex);
+    }
+  }
+}
+
+// YOUR BODY: only shown in the mirror, so it never blocks your view
+const avatar = new THREE.Group();
+const head = new THREE.Group();
+avatar.add(head);
+// squid head: pointed top, arrow fins, big eyes with + pupils
+const PINK = 0xff5fae;
+shape(new THREE.SphereGeometry(0.17, 24, 18), PINK, 0, 0, 0, head);
+const outline = [[0.168, 0.02], [0.155, 0.12], [0.135, 0.2], [0.15, 0.22], [0.11, 0.33], [0.06, 0.45], [0, 0.54]]
+  .map(p => new THREE.Vector2(p[0], p[1]));
+shape(new THREE.LatheGeometry(outline, 24), PINK, 0, 0, 0, head);
+function fin(points) {
+  const f = new THREE.Shape(points.map(p => new THREE.Vector2(p[0], p[1])));
+  shape(new THREE.ExtrudeGeometry(f, { depth: 0.02, bevelThickness: 0.015, bevelSize: 0.012, bevelSegments: 3 }),
+    PINK, 0, 0, -0.01, head);
+}
+fin([[0, 0.57], [0.27, 0.36], [0.24, 0.31], [0.08, 0.33], [-0.08, 0.33], [-0.24, 0.31], [-0.27, 0.36]]);
+fin([[0, 0.3], [0.19, 0.19], [0.1, 0.17], [-0.1, 0.17], [-0.19, 0.19]]);
+for (const x of [-0.075, 0.075]) {
+  shape(new THREE.SphereGeometry(0.065, 16, 12), 0xffffff, x, 0.01, -0.135, head);
+  shape(new THREE.BoxGeometry(0.06, 0.02, 0.012), 0x000000, x, 0.01, -0.203, head);
+  shape(new THREE.BoxGeometry(0.02, 0.06, 0.012), 0x000000, x, 0.01, -0.203, head);
+}
+// curly tentacles that get thinner toward the tips
+for (let j = 0; j < 8; j++) {
+  const t = (j + 0.5) * Math.PI / 4;
+  const at = (r, y) => new THREE.Vector3(Math.cos(t) * r, y, Math.sin(t) * r);
+  const curve = new THREE.CatmullRomCurve3(
+    [at(0.1, -0.1), at(0.12, -0.3), at(0.1, -0.5), at(0.17, -0.64), at(0.22, -0.6)]);
+  const geo = new THREE.TubeGeometry(curve, 20, 0.045, 8);
+  const pos = geo.attributes.position;
+  for (let i = 0; i <= 20; i++) {
+    const c = curve.getPointAt(i / 20), thin = 1 - 0.8 * i / 20;
+    for (let k = i * 9; k < i * 9 + 9; k++) {
+      const v = new THREE.Vector3().fromBufferAttribute(pos, k).sub(c).multiplyScalar(thin).add(c);
+      pos.setXYZ(k, v.x, v.y, v.z);
+    }
+  }
+  shape(geo, PINK, 0, 0, 0, avatar);
+  shape(new THREE.SphereGeometry(0.048, 10, 8), PINK, Math.cos(t) * 0.1, -0.13, Math.sin(t) * 0.1, avatar);
+}
+avatar.visible = false;
+scene.add(avatar);
+
+// MIRROR on the right wall as you walk in
+const mirror = new THREE.Reflector(new THREE.PlaneGeometry(2.5, 2.2),
+  { textureWidth: 256, textureHeight: 256, color: 0x999999 });
+mirror.position.set(7.7, 1.15, -6.12);
+mirror.rotation.y = Math.PI;
+scene.add(mirror);
+const reflect = mirror.onBeforeRender;
+mirror.onBeforeRender = (...args) => {
+  avatar.position.copy(rig.position).add(camera.position);
+  head.quaternion.copy(camera.quaternion);
+  avatar.visible = true;
+  if (typeof myTag !== 'undefined') { myTag.position.copy(avatar.position).y += 0.75; myTag.visible = true; }
+  reflect(...args);
+  avatar.visible = false;
+  if (typeof myTag !== 'undefined') myTag.visible = false;
+};
+
+// LOCKER ROOM sign above the door
+const label = document.createElement('canvas');
+label.width = 512; label.height = 128;
+const pen = label.getContext('2d');
+pen.fillStyle = '#fff'; pen.fillRect(0, 0, 512, 128);
+pen.fillStyle = '#123'; pen.font = 'bold 58px sans-serif'; pen.textAlign = 'center';
+pen.fillText('LOCKER ROOM', 256, 85, 490);
+const doorSign = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.4),
+  new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(label) }));
+doorSign.position.set(5.58, 2.5, -7.5);
+doorSign.rotation.y = -Math.PI / 2;
+scene.add(doorSign);
+
+// GIANT HUMAN RESTAURANT around the tank (you can explore it)
+function prop(w, h, d, x, y, z, color) {
+  block(w, h, d, x, y, z, color);
+}
+prop(160, 1, 160, 0, -16, 0, 0x6e4b32);          // floor
+prop(160, 60, 1, 0, 14, -80, 0xa8432f);          // walls
+prop(160, 60, 1, 0, 14, 80, 0xa8432f);
+prop(1, 60, 160, -80, 14, 0, 0xc9a66b);
+prop(1, 60, 160, 80, 14, 0, 0xc9a66b);
+prop(22, 1, 22, 0, -1.6, 0, 0x2f2118);           // stand under the tank
+prop(16, 13.4, 16, 0, -8.8, 0, 0x4a3426);
+for (const [x, z] of [[-45, -40], [45, -40], [-45, 40], [45, 40], [0, -52]]) {
+  prop(3, 11, 3, x, -10, z, 0x333333);           // giant table
+  prop(22, 1, 22, x, -4, z, 0xf5f0e6);
+  shape(new THREE.CylinderGeometry(4, 3, 0.5, 20), 0x9bd1e5, x, -3.2, z);
+  for (const side of [-1, 1]) {                  // chairs
+    prop(9, 1, 9, x + side * 18, -8, z, 0x2e5c8a);
+    prop(2, 8, 2, x + side * 18, -12, z, 0x222222);
+    prop(1, 13, 9, x + side * 22, -1.5, z, 0x2e5c8a);
+  }
+}
+for (const x of [-40, 0, 40]) {                  // hanging lamps
+  prop(0.3, 16, 0.3, x, 36, -20, 0x222222);
+  shape(new THREE.ConeGeometry(6, 5, 20), 0xffd56b, x, 27, -20);
+}
+// ladder from the tank door to the floor (hold a trigger to climb)
+for (const z of [-1.1, 1.1]) prop(0.2, 16.5, 0.2, -10.8, -7.25, z, 0x8d6e53);
+for (let y = -14.8; y < 0; y += 0.7) prop(0.2, 0.12, 2.2, -10.8, y, 0, 0xc8a165);
+prop(0.55, 0.2, 2.2, -10.25, -0.1, 0, 0x8d6e53); // doorstep
+
+// KITCHEN, behind where you spawn
+prop(34, 9, 1, 0, 15, 56.7, 0xdfe6e9);           // beam behind the kitchen sign
+for (const x of [-48, 48]) prop(62, 26, 1, x, -2.5, 56, 0xdfe6e9); // wall with a wide door
+prop(50, 6, 6, -40, -12.5, 75, 0x95a5a6);        // counters
+prop(30, 6, 6, 30, -12.5, 75, 0x95a5a6);
+prop(16, 7, 8, 0, -12, 74, 0x2d3436);            // stove
+for (const x of [-4, 4]) {
+  shape(new THREE.CylinderGeometry(2.6, 2.6, 0.3, 20), 0xff4500, x, -8.3, 74); // burners
+  shape(new THREE.CylinderGeometry(2.4, 2.2, 3, 20), 0x636e72, x, -6.7, 74);   // pots
+  shape(new THREE.CylinderGeometry(2.1, 2.1, 0.2, 20), x < 0 ? 0xe17055 : 0xfdcb6e, x, -5.1, 74); // soup
+}
+prop(10, 24, 8, 60, -3.5, 74, 0xecf0f1);         // fridge
+prop(12, 0.5, 4, -40, -9.2, 75, 0xc8a165);       // cutting board
+[0xe74c3c, 0x2ecc71, 0xf39c12, 0x9b59b6].forEach((color, i) =>
+  shape(new THREE.SphereGeometry(1.2, 10, 8), color, -44 + i * 2.7, -7.8, 75));
+// GORILLA CHEF: chases you when you leave the tank
+const gorilla = new THREE.Group();
+const FUR = 0x2b2b2e, SKIN = 0x6d6268;
+const part = (geo, color, x, y, z) => shape(geo, color, x, y, z, gorilla);
+function joint(parent, x, y, z) {
+  const j = new THREE.Group();
+  j.position.set(x, y, z);
+  parent.add(j);
+  return j;
+}
+const upper = joint(gorilla, 0, 5, 0); // everything above the hips
+const headJoint = joint(upper, 0, 11, 0);
+const limbs = [-1, 1].map(x => {
+  const leg = joint(gorilla, x * 2, 5, 0), arm = joint(upper, x * 5.2, 8.5, 0.5);
+  shape(new THREE.BoxGeometry(2.6, 5, 3), FUR, 0, -2.5, 0, leg);
+  shape(new THREE.BoxGeometry(2.4, 11, 2.6), FUR, 0, -5.5, 0, arm);
+  shape(new THREE.SphereGeometry(1.6, 10, 8), SKIN, 0, -11.3, 0.3, arm);
+  shape(new THREE.SphereGeometry(0.45, 8, 6), 0xffffff, x, 1, 2.6, headJoint);
+  shape(new THREE.SphereGeometry(0.22, 8, 6), 0x000000, x, 1, 3.05, headJoint);
+  return { x, leg, arm };
+});
+const chest = shape(new THREE.SphereGeometry(4.5, 16, 12), FUR, 0, 4.5, 0, upper);
+shape(new THREE.BoxGeometry(5, 7, 0.6), 0xffffff, 0, 3, 4.4, upper);       // apron
+shape(new THREE.SphereGeometry(3, 16, 12), FUR, 0, 0, 0, headJoint);
+shape(new THREE.SphereGeometry(1.7, 12, 10), SKIN, 0, -0.8, 2, headJoint); // muzzle
+shape(new THREE.CylinderGeometry(2.4, 1.9, 3.5, 16), 0xffffff, 0, 4.2, 0, headJoint);
+const mouth = shape(new THREE.BoxGeometry(1.4, 0.5, 0.3), 0x551111, 0, -1.4, 3.6, headJoint);
+
+let time = 0, stride = 0;
+function pose(dt, walked) {
+  time += dt;
+  const moving = walked > dt;
+  if (moving) stride += walked * 0.5;
+  const beat = !moving && time % 7 > 5; // idle chest beating
+  upper.rotation.x = moving ? 0.35 : 0;
+  upper.position.y = 5 + (moving ? Math.abs(Math.sin(stride)) * 1.2 : 0); // bouncing run
+  upper.rotation.z = moving ? Math.sin(stride) * 0.08 : 0;               // body sway
+  mouth.scale.y = moving ? 1.5 + Math.abs(Math.sin(time * 6)) * 2 : beat ? 3 : 0.4; // roar
+  headJoint.scale.y = time % 4 < 0.12 ? 0.96 : 1;
+  chest.scale.setScalar(moving ? 1 : 1 + Math.sin(time * 2) * 0.03);
+  headJoint.rotation.y = moving ? 0 : Math.sin(time * 0.7) * 0.6;
+  headJoint.rotation.x = moving ? -0.3 : 0;
+  for (const { x, leg, arm } of limbs) {
+    const swing = moving ? Math.sin(stride) * x : 0;
+    leg.rotation.x = swing * 0.6;
+    arm.rotation.x = moving ? -0.35 - swing * 0.8 : 0;
+    arm.rotation.z = x * 0.08;
+    if (beat) {
+      arm.rotation.x = -1.1 + Math.max(0, Math.sin(time * 14) * x) * 0.5;
+      arm.rotation.z = -x * 0.45;
+    }
+  }
+}
+
+const HOME = new THREE.Vector3(20, -15.5, 68);
+gorilla.position.copy(HOME);
+scene.add(gorilla);
+
+function chase(dt) {
+  const p = camera.position.clone().add(rig.position);
+  const out = mode === 'story' && (Math.abs(p.x) > 10.3 || Math.abs(p.z) > 10.3 || rig.position.y < -2);
+  const goal = out ? p : HOME;
+  const g = gorilla.position;
+  let r = Math.hypot(g.x, g.z), a = Math.atan2(g.z, g.x);
+  const goalR = Math.hypot(goal.x, goal.z);
+  const turn = Math.atan2(Math.sin(Math.atan2(goal.z, goal.x) - a), Math.cos(Math.atan2(goal.z, goal.x) - a));
+  const step = (out ? 6.5 : 4) * dt; // chase speed, then walking home
+  const before = g.clone();
+  if (Math.abs(turn) > 0.4) { // walk around the tank stand
+    a += Math.sign(turn) * step / r;
+    r += Math.max(-step, Math.min(step, Math.max(17, goalR) - r)) * 0.5;
+    g.x = Math.cos(a) * r; g.z = Math.sin(a) * r;
+  } else {
+    const d = new THREE.Vector3(goal.x - g.x, 0, goal.z - g.z);
+    if (d.length() > step) d.setLength(step);
+    g.add(d);
+    r = Math.hypot(g.x, g.z);
+    if (r < 16) { g.x *= 16 / r; g.z *= 16 / r; } // stay outside the stand
+  }
+  const walked = before.distanceTo(g);
+  pose(dt, walked);
+  if (out) sfx('growl');
+  else if (p.y < 5 && Math.random() < dt * 0.4) sfx('bubble');
+  // face where it is heading, or the dining room when resting
+  if (walked > dt) gorilla.rotation.y = Math.atan2(g.x - before.x, g.z - before.z);
+  else gorilla.rotation.y = Math.atan2(-g.x, -g.z);
+  if (out && Math.hypot(p.x - g.x, p.z - g.z) < 7 && p.y < 8) respawn(); // caught!
+}
+
+// WATER in the tank
+const water = new THREE.Mesh(new THREE.BoxGeometry(19.9, 5.5, 19.9),
+  new THREE.MeshBasicMaterial({ color: 0x2aa9e0, transparent: true, opacity: 0.16,
+    side: THREE.DoubleSide, depthWrite: false }));
+water.position.set(0, 2.75, 0);
+scene.add(water);
+const bubbleSpots = new Float32Array(120 * 3);
+for (let i = 0; i < 120; i++) bubbleSpots.set([rand(-9.5, 9.5), rand(0, 5.4), rand(-9.5, 9.5)], i * 3);
+const bubbleGeo = new THREE.BufferGeometry();
+bubbleGeo.setAttribute('position', new THREE.BufferAttribute(bubbleSpots, 3));
+scene.add(new THREE.Points(bubbleGeo, new THREE.PointsMaterial({ color: 0xdff6ff, size: 0.07 })));
+
+const menu = document.createElement('canvas');
+menu.width = 512; menu.height = 128;
+const ink = menu.getContext('2d');
+ink.fillStyle = '#fff'; ink.fillRect(0, 0, 512, 128);
+ink.fillStyle = '#a11'; ink.font = 'bold 60px sans-serif'; ink.textAlign = 'center';
+ink.fillText('RESTAURANT', 256, 85, 490);
+const foodSign = new THREE.Mesh(new THREE.PlaneGeometry(40, 10),
+  new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(menu) }));
+foodSign.position.set(0, 24, -79);
+scene.add(foodSign);
+const kitchen = foodSign.clone();
+kitchen.material = new THREE.MeshBasicMaterial({ map: (() => {
+  const c = document.createElement('canvas');
+  c.width = 512; c.height = 128;
+  const g = c.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, 512, 128);
+  g.fillStyle = '#123'; g.font = 'bold 70px sans-serif'; g.textAlign = 'center';
+  g.fillText('KITCHEN', 256, 88, 490);
+  return new THREE.CanvasTexture(c);
+})() });
+kitchen.position.set(0, 15, 56);
+kitchen.scale.set(0.8, 0.8, 1);
+kitchen.rotation.y = Math.PI;
+scene.add(kitchen);
+
+// SOUND EFFECTS
+let audio = null;
+const played = {};
+// start pitch, end pitch, seconds, wave, volume, shortest gap between plays
+const SOUNDS = {
+  tap: [180, 90, 0.08, 'sine', 0.25, 150], click: [700, 600, 0.05, 'square', 0.08, 50],
+  coin: [900, 1800, 0.35, 'triangle', 0.25, 300], whoosh: [500, 80, 0.4, 'sine', 0.3, 800],
+  growl: [90, 55, 0.7, 'sawtooth', 0.2, 2500], hoo: [220, 330, 0.18, 'sawtooth', 0.14, 50],
+  haa: [420, 250, 0.22, 'sawtooth', 0.16, 50], thump: [110, 45, 0.1, 'sine', 0.4, 50], bubble: [300, 900, 0.12, 'sine', 0.1, 200]
+};
+function sfx(name) {
+  const [from, to, len, wave, vol, gap] = SOUNDS[name];
+  const now = performance.now();
+  if (!audio || now - (played[name] || -9999) < gap) return;
+  played[name] = now;
+  const osc = audio.createOscillator(), loud = audio.createGain(), t = audio.currentTime;
+  osc.type = wave;
+  osc.frequency.setValueAtTime(from, t);
+  osc.frequency.exponentialRampToValueAtTime(to, t + len);
+  loud.gain.setValueAtTime(vol, t);
+  loud.gain.exponentialRampToValueAtTime(0.001, t + len);
+  osc.connect(loud);
+  loud.connect(audio.destination);
+  osc.start(t);
+  osc.stop(t + len);
+}
+
+const velocity = V();
+const spawn = { x: 0, z: 1 };
+function respawn() {
+  sfx('whoosh');
+  rig.position.set(spawn.x, 0, spawn.z);
+  velocity.set(0, 0, 0);
+  recent.length = 0;
+  hands.forEach(h => h.anchor = null);
+}
+
+const recent = [];
+function update(dt) {
+  const start = rig.position.clone();
+  const move = V();
+  let touching = 0;
+  let stuck = 0;
+  const stuckMove = V();
+  for (const h of hands) {
+    if (!h.grip.visible) { h.anchor = null; continue; }
+    const p = h.grip.position.clone().add(rig.position);
+    const trigger = !!(h.source && h.source.gamepad && h.source.gamepad.buttons[0].value > 0.5);
+    // without the trigger, the smallest lift lets go
+    if (h.anchor && !trigger &&
+        (p.clone().sub(h.anchor).dot(h.normal) > 0.003 || p.distanceTo(h.anchor) > 1)) h.anchor = null;
+    if (!h.anchor) {
+      const t = hit(p, HAND);
+      if (t) {
+        h.anchor = t.point; h.normal.copy(t.normal);
+        if (performance.now() - (h.touched || 0) > 200) sfx('tap');
+      }
+    }
+    if (!h.anchor) continue;
+    h.touched = performance.now();
+    const pull = h.anchor.clone().sub(p);
+    move.add(pull); touching++;
+    if (trigger) { stuckMove.add(pull); stuck++; }
+  }
+
+  const now = performance.now();
+  if (touching) {
+    // a suction-cupped hand wins over a resting hand
+    rig.position.add(stuck ? stuckMove.divideScalar(stuck) : move.divideScalar(touching));
+  } else {
+    // the moment you let go, use your fastest recent push so jumps work
+    for (const r of recent)
+      if (now - r.t < 120 && r.v.lengthSq() > velocity.lengthSq()) velocity.copy(r.v);
+    recent.length = 0;
+    const inWater = Math.abs(rig.position.x) < 10 && Math.abs(rig.position.z) < 10 &&
+      rig.position.y > -2 && rig.position.y < 4.8;
+    velocity.y -= (inWater ? 3.5 : 9.8) * dt;
+    if (inWater) {
+      velocity.multiplyScalar(Math.exp(-dt * 0.8));
+      for (const h of hands) { // swing your arms to swim
+        if (!h.grip.visible || !h.last) continue;
+        const stroke = h.grip.position.clone().sub(h.last);
+        if (stroke.length() > dt * 0.6 && stroke.length() < 0.2) velocity.addScaledVector(stroke, -1.5);
+      }
+    }
+    rig.position.addScaledVector(velocity, dt);
+  }
+
+  for (const h of hands) h.last = h.grip.visible ? h.grip.position.clone() : null;
+
+  // keep your head and body out of blocks
+  for (const [drop, r] of [[0, 0.15], [0.5, 0.25]]) {
+    const p = camera.position.clone().add(rig.position);
+    p.y -= drop;
+    const t = hit(p, r);
+    if (!t) continue;
+    rig.position.add(t.point.sub(p));
+    const into = velocity.dot(t.normal);
+    if (into < 0) velocity.addScaledVector(t.normal, -into);
+    if (t.normal.y > 0.5 && !touching) velocity.multiplyScalar(0.9);
+  }
+
+  // remember how fast you pushed, so letting go flings you
+  if (touching) {
+    const push = rig.position.clone().sub(start).divideScalar(dt).multiplyScalar(1.3); // bigger = faster flings
+    velocity.lerp(push, 1 - Math.exp(-dt * 20)).clampLength(0, 10);
+    recent.push({ t: now, v: push.clampLength(0, 10) });
+    while (recent.length && now - recent[0].t > 120) recent.shift();
+  }
+  if (rig.position.y < -30) respawn();
+  // B or Y button: go back to the tank
+  if (hands.some(h => h.source && h.source.gamepad && h.source.gamepad.buttons[5] &&
+      h.source.gamepad.buttons[5].pressed)) respawn();
+}
+
+// ROOMS: the first player with a code hosts it, everyone else connects to them
+const MAX = 8;
+let peer = null, isHost = false, room = '', conns = [], lastSend = 0, lastSign = '';
+const others = new Map();
+
+const canvas = document.createElement('canvas');
+canvas.width = 512; canvas.height = 128;
+const signTexture = new THREE.CanvasTexture(canvas);
+const sign = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 0.4),
+  new THREE.MeshBasicMaterial({ map: signTexture }));
+sign.position.set(0, 2.2, -2.5);
+scene.add(sign);
+function setStatus(text) {
+  if (text === lastSign) return;
+  lastSign = text;
+  document.getElementById('status').textContent = text;
+  const g = canvas.getContext('2d');
+  g.fillStyle = '#123'; g.fillRect(0, 0, 512, 128);
+  g.fillStyle = '#fff'; g.font = '40px sans-serif'; g.textAlign = 'center';
+  g.fillText(text, 256, 78, 490);
+  signTexture.needsUpdate = true;
+}
+setStatus('Playing alone');
+
+function join() {
+  room = document.getElementById('code').value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (typeof banned !== 'undefined' && banned[room]) { room = ''; return setStatus('You are banned from that room'); }
+  if (!room || peer) return;
+  setStatus('Connecting to ' + room + '...');
+  host();
+}
+function reset() {
+  if (peer) peer.destroy();
+  peer = null; conns = [];
+  [...others.keys()].forEach(remove);
+}
+function retry() {
+  reset();
+  setStatus('Reconnecting...');
+  setTimeout(() => { if (room && !peer) host(); }, 1000 + Math.random() * 2000);
+}
+function host() {
+  isHost = true;
+  const p = peer = new Peer('squidovr-room-' + room);
+  p.on('connection', c => {
+    if (conns.length >= MAX - 1) return c.on('open', () => c.close());
+    c.on('open', () => conns.push(c));
+    c.on('data', d => {
+      if (d.type === 'claim') { // first claim wins
+        if (fishState.on && d.n === fishState.n) { take(); c.send({ type: 'won' }); }
+        return;
+      }
+      if (d.type === 'to') { d.from = c.peer; return route(d); }
+      d.id = c.peer;
+      show(d);
+      conns.forEach(o => { if (o !== c) o.send(d); });
+    });
+    c.on('close', () => {
+      conns = conns.filter(o => o !== c);
+      remove(c.peer);
+      conns.forEach(o => o.send({ id: c.peer, gone: true }));
+    });
+  });
+  p.on('error', e => {
+    if (peer !== p) return;
+    if (e.type === 'unavailable-id') { p.destroy(); guest(); }
+    else retry();
+  });
+}
+function guest() {
+  isHost = false;
+  const p = peer = new Peer();
+  p.on('open', () => {
+    const c = p.connect('squidovr-room-' + room);
+    c.on('open', () => conns = [c]);
+    c.on('data', d => {
+      if (d.type === 'fish') fishState = d;
+      else if (d.type === 'won') earn(75);
+      else if (d.type === 'to') route(d);
+      else if (d.gone) remove(d.id);
+      else show(d);
+    });
+    c.on('close', () => { if (peer === p) retry(); });
+  });
+  p.on('error', () => { if (peer === p) retry(); });
+}
+
+function makeSquid() {
+  const body = avatar.clone();
+  body.visible = true;
+  const parts = [body];
+  for (const h of hands) {
+    const g = new THREE.Group();
+    h.grip.children.forEach(m => g.add(m.clone()));
+    parts.push(g);
+  }
+  for (let i = 0; i < 2; i++) parts.push(makeArm());
+  parts.forEach(part => {
+    part.traverse(o => { if (o.material) o.material = o.material.clone(); });
+    scene.add(part);
+  });
+  return parts;
+}
+function show(d) {
+  if (!others.has(d.id)) others.set(d.id, { parts: makeSquid(), tag: nameTag() });
+  const o = others.get(d.id);
+  o.seen = performance.now();
+  o.name = clean(d.nm) || 'SQUID';
+  o.uid = String(d.uid);
+  o.own = !!d.own;
+  o.peerId = d.id;
+  o.tag.write(clean(d.nm) || 'SQUID');
+  o.tag.position.fromArray(d.p).y += 0.75;
+  const [body, left, right, armL, armR] = o.parts;
+  body.position.fromArray(d.p);
+  body.children[0].quaternion.fromArray(d.q);
+  [left, right].forEach((g, i) => {
+    g.visible = !!d.h[i];
+    if (d.h[i]) { g.position.fromArray(d.h[i], 0); g.quaternion.fromArray(d.h[i], 3); }
+  });
+  [armL, armR].forEach((arm, i) => {
+    arm.visible = false;
+    if (d.h[i]) setArm(arm, body.position, body.children[0].quaternion,
+      new THREE.Vector3().fromArray(d.h[i]), d.s && d.s[i] === -1 ? -1 : 1);
+  });
+  const low = d.c2 === undefined ? d.c : d.c2;
+  tint(body.children[0], d.c);
+  [...body.children.slice(1), left, right, armL, armR].forEach(part => tint(part, low));
+}
+function hideMuted() {
+  others.forEach(o => {
+    if (muted[o.uid]) { o.parts.forEach(p => p.visible = false); o.tag.visible = false; }
+    else { o.parts[0].visible = true; o.tag.visible = true; }
+  });
+}
+function remove(id) {
+  const o = others.get(id);
+  if (o) { o.parts.forEach(part => scene.remove(part)); scene.remove(o.tag); }
+  others.delete(id);
+}
+function network(now) {
+  if (!peer) return;
+  others.forEach((o, id) => { if (now - o.seen > 5000) remove(id); });
+  if (conns.length || isHost && peer.open) setStatus('Room ' + room + ': ' + (others.size + 1) + ' player(s)');
+  if (now - lastSend < 66) return;
+  lastSend = now;
+  const data = {
+    id: peer.id,
+    p: camera.position.clone().add(rig.position).toArray(),
+    q: camera.quaternion.toArray(),
+    h: hands.map(h => h.grip.visible
+      ? h.grip.position.clone().add(rig.position).toArray().concat(h.grip.quaternion.toArray())
+      : null),
+    c: colors.top,
+    c2: colors.bottom,
+    s: hands.map(sideOf),
+    nm: myName,
+    uid: myId,
+    own: owner
+  };
+  conns.forEach(c => { if (c.open) c.send(data); });
+}
+
+// ocean loading screen inside the headset
+const art = document.createElement('canvas');
+art.width = 1024; art.height = 512;
+const paint = art.getContext('2d');
+const sea = paint.createLinearGradient(0, 0, 0, 512);
+sea.addColorStop(0, '#7fe0ff'); sea.addColorStop(0.5, '#1479b8'); sea.addColorStop(1, '#04213f');
+paint.fillStyle = sea; paint.fillRect(0, 0, 1024, 512);
+paint.strokeStyle = '#fff'; paint.lineWidth = 3;
+for (let i = 0; i < 60; i++) {
+  paint.beginPath();
+  paint.arc(Math.random() * 1024, Math.random() * 512, 4 + Math.random() * 18, 0, 7);
+  paint.stroke();
+}
+paint.font = "900 150px 'Comic Sans MS', cursive"; paint.textAlign = 'center';
+paint.lineWidth = 18; paint.lineJoin = 'round';
+paint.strokeText('Squido VR', 512, 270);
+paint.fillStyle = '#ff6fb5'; paint.fillText('Squido VR', 512, 270);
+paint.font = 'bold 40px sans-serif'; paint.fillStyle = '#fff'; paint.fillText('Loading...', 512, 370);
+paint.fillText('Version ' + VERSION, 512, 440);
+const splash = new THREE.Mesh(new THREE.PlaneGeometry(8, 4),
+  new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(art), depthTest: false, transparent: true }));
+splash.renderOrder = 999;
+splash.position.set(0, 0, -2);
+splash.visible = false;
+camera.add(splash);
+let splashTime = 0;
+
+// SHELL DOLLARS: saved on this headset
+let money = 0;
+try { money = Number(localStorage.getItem('squidoMoney')) || 0; } catch (e) {}
+
+// a canvas we can write text on, shown on a flat board
+function board(w, h) {
+  const c = document.createElement('canvas');
+  c.width = 512; c.height = 256;
+  const texture = new THREE.CanvasTexture(c);
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h),
+    new THREE.MeshBasicMaterial({ map: texture }));
+  return { mesh, write(lines) {
+    const g = c.getContext('2d');
+    g.fillStyle = '#123'; g.fillRect(0, 0, 512, 256);
+    g.fillStyle = '#ffd700'; g.font = 'bold 48px sans-serif'; g.textAlign = 'center';
+    lines.forEach((t, i) => g.fillText(t, 256, 70 + i * 75, 490));
+    texture.needsUpdate = true;
+  } };
+}
+
+// SQUIDO MALL in the far corner from the locker room
+block(5.8, 0.06, 7.6, -7.1, 0.03, 6.2, 0xd8d8e8);       // tiled floor
+block(5.65, 3.3, 0.2, -7.15, 1.65, 2.4, 0x6c5ce7);     // side wall
+block(5.65, 3.3, 0.2, -7.15, 1.65, 9.85, 0x6c5ce7);    // side wall
+block(0.2, 3.3, 2.6, -4.3, 1.65, 3.8, 0x8577ed);       // left of door
+block(0.2, 3.3, 2.6, -4.3, 1.65, 8.5, 0x8577ed);       // right of door
+block(0.2, 1, 2.1, -4.3, 2.8, 6.15, 0x8577ed);         // above door
+block(5.9, 0.2, 7.65, -7.15, 3.4, 6.12, 0x3d2f9e);     // roof
+const mallSign = board(2.8, 0.8);
+mallSign.mesh.position.set(-4.12, 3.95, 6.1);
+mallSign.mesh.rotation.y = Math.PI / 2;
+scene.add(mallSign.mesh);
+mallSign.write(['SQUIDO', 'MALL']);
+// DISPLAY STANDS: white half squids, ready for future items
+const displays = new THREE.Group();
+scene.add(displays);
+function stand(x, z, turn) {
+  block(0.45, 0.45, 0.45, x, 0.225, z, 0x222233);
+  const model = avatar.children[0].clone(); // head only
+  model.traverse(o => {
+    if (o.material && o.material.color.getHex() !== 0) {
+      o.material = o.material.clone();
+      o.material.color.setHex(0xffffff);
+    }
+  });
+  model.position.set(x, 0.68, z);
+  model.rotation.set(0, turn, 0);
+  displays.add(model);
+}
+for (const x of [-5.2, -6.4, -7.6]) {
+  stand(x, 3.1, Math.PI); // side walls face the middle aisle
+  stand(x, 9.15, 0);
+}
+for (const z of [4.6, 6.1, 7.6]) stand(-8.8, z, -Math.PI / 2); // back row faces the door
+// your shell dollar counter, on the back wall
+const shop = board(1.4, 0.7);
+shop.mesh.position.set(-9.95, 1.9, 6.1);
+shop.mesh.rotation.y = Math.PI / 2;
+scene.add(shop.mesh);
+
+const popup = board(0.6, 0.3);
+popup.mesh.position.set(0, -0.1, -1);
+popup.mesh.visible = false;
+camera.add(popup.mesh);
+let popupTime = 0;
+const showMoney = () => shop.write(['SHOP', 'Shell dollars:', String(money)]);
+showMoney();
+function earn(amount, title = 'GOLDEN FISH!') {
+  popup.write([title, '+' + amount + ' shell dollars']);
+  sfx('coin');
+  money += amount;
+  try { localStorage.setItem('squidoMoney', money); } catch (e) {}
+  showMoney();
+  popupTime = 2;
+}
+
+// GOLDEN FISH: the host (or you, when alone) decides when it appears and who got it
+const gold = new THREE.Group();
+const shine = () => new THREE.MeshBasicMaterial({ color: 0xffd700 });
+const goldBody = new THREE.Mesh(new THREE.SphereGeometry(0.18, 16, 12), shine());
+goldBody.scale.set(1.5, 1, 0.6);
+const goldTail = new THREE.Mesh(new THREE.ConeGeometry(0.15, 0.24, 4), shine());
+goldTail.position.x = -0.35;
+goldTail.rotation.z = -Math.PI / 2;
+const glow = new THREE.Mesh(new THREE.SphereGeometry(0.42, 16, 12), new THREE.MeshBasicMaterial(
+  { color: 0xfff3a0, transparent: true, opacity: 0.3, depthWrite: false }));
+gold.add(goldBody, goldTail, glow);
+gold.visible = false;
+scene.add(gold);
+let fishState = { type: 'fish', on: false, n: 0, x: 0, y: 1, z: 0 };
+let wait = 20, claimed = -1, lastShare = 0;
+const inCharge = () => !peer || isHost;
+const share = () => conns.forEach(c => { if (c.open) c.send(fishState); });
+function take() {
+  fishState.on = false;
+  wait = 45 + Math.random() * 45; // seconds until the next one
+  share();
+}
+function goldTick(dt) {
+  if (popupTime > 0) popupTime -= dt;
+  popup.mesh.visible = popupTime > 0;
+  if (inCharge()) {
+    if (!fishState.on && (wait -= dt) <= 0) {
+      let p, tries = 0;
+      do p = new THREE.Vector3(rand(-8, 8), rand(0.4, 1.2), rand(-8, 8));
+      while (hit(p, 0.4) && ++tries < 30);
+      fishState = { type: 'fish', on: true, n: Date.now(), x: p.x, y: p.y, z: p.z };
+      share();
+    }
+    if (performance.now() - lastShare > 1000) { lastShare = performance.now(); share(); }
+  }
+  gold.visible = fishState.on;
+  if (!fishState.on) return;
+  const t = performance.now() / 1000;
+  gold.position.set(fishState.x, fishState.y + Math.sin(t * 2) * 0.1, fishState.z);
+  gold.rotation.y = t;
+  glow.scale.setScalar(1 + Math.sin(t * 6) * 0.2);
+  const reach = hands.filter(h => h.grip.visible).map(h => h.grip.position);
+  if (!reach.concat(camera.position).some(p => p.clone().add(rig.position).distanceTo(gold.position) < 0.4)) return;
+  if (inCharge()) { take(); earn(75); }
+  else if (claimed !== fishState.n && conns[0]) {
+    claimed = fishState.n;
+    conns[0].send({ type: 'claim', n: claimed });
+  }
+}
+
+// NAMES and name tags
+let myName = 'SQUID' + Math.floor(100 + Math.random() * 900);
+try { myName = localStorage.getItem('squidoName') || myName; } catch (e) {}
+const clean = t => String(t || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10);
+function nameTag() {
+  const c = document.createElement('canvas');
+  c.width = 512; c.height = 128;
+  const texture = new THREE.CanvasTexture(c);
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, transparent: true }));
+  sprite.scale.set(0.8, 0.2, 1);
+  let last;
+  sprite.write = name => {
+    if (name === last) return;
+    last = name;
+    const g = c.getContext('2d');
+    g.fillStyle = '#123'; g.fillRect(0, 0, 512, 128);
+    g.fillStyle = '#fff'; g.font = 'bold 70px sans-serif'; g.textAlign = 'center';
+    g.fillText(name, 256, 90, 490);
+    texture.needsUpdate = true;
+  };
+  scene.add(sprite);
+  return sprite;
+}
+const myTag = nameTag(); // you only see yours in the mirror
+myTag.write(myName);
+myTag.visible = false;
+
+// COMPUTER: touch the keys to change your name or room code
+block(0.95, 0.08, 2, 2.38, 0.36, 1.1, 0x8b5a2b);        // desk
+for (const x of [1.95, 2.8]) for (const z of [0.15, 2.05]) block(0.08, 0.32, 0.08, x, 0.16, z, 0x5d3a1a);
+block(0.1, 0.62, 1.25, 2.9, 1.1, 1, 0x111118);          // monitor
+block(0.06, 0.4, 0.14, 2.93, 0.6, 1, 0x555566);         // neck
+block(0.25, 0.04, 0.5, 2.83, 0.42, 1, 0x555566);        // foot
+block(0.12, 0.06, 0.18, 2.1, 0.43, 1.84, 0xdddddd);     // mouse
+block(0.4, 0.55, 0.18, 2.6, 0.675, 2, 0x222233);        // tower
+const KEYS = ['A B C D E F G H I J', 'K L M N O P Q R S T', 'U V W X Y Z 0 1 2 3',
+  '4 5 6 7 8 9 DEL NAME CODE OK'].map(r => r.split(' '));
+const pad = document.createElement('canvas');
+pad.width = 1000; pad.height = 400;
+const k = pad.getContext('2d');
+k.fillStyle = '#334'; k.fillRect(0, 0, 1000, 400);
+k.font = 'bold 32px sans-serif'; k.textAlign = 'center';
+KEYS.forEach((row, r) => row.forEach((key, c) => {
+  k.fillStyle = '#eee'; k.fillRect(c * 100 + 6, r * 100 + 6, 88, 88);
+  k.fillStyle = '#123'; k.fillText(key, c * 100 + 50, r * 100 + 62, 82);
+}));
+const keyboard = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 0.56),
+  new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(pad) }));
+keyboard.position.set(2.2, 0.405, 1);
+keyboard.rotation.order = 'YXZ';
+keyboard.rotation.set(-Math.PI / 2, -Math.PI / 2, 0);
+scene.add(keyboard);
+const screen = board(1.1, 0.5);
+screen.mesh.position.set(2.84, 1.1, 1);
+screen.mesh.rotation.y = -Math.PI / 2;
+scene.add(screen.mesh);
+let editing = 'NAME', typed = '';
+const showScreen = () => screen.write([
+  'Name: ' + (editing === 'NAME' ? typed + '_' : myName),
+  'Code: ' + (editing === 'CODE' ? typed + '_' : room || '(alone)'),
+  'Type, then press OK']);
+showScreen();
+function changeRoom(code) {
+  reset();
+  room = '';
+  fishState.on = false;
+  document.getElementById('code').value = code;
+  if (code) join(); else setStatus('Playing alone');
+}
+function press(key) {
+  sfx('click');
+  if (key === 'NAME' || key === 'CODE') { editing = key; typed = ''; }
+  else if (key === 'DEL') typed = typed.slice(0, -1);
+  else if (key === 'OK') {
+    if (editing === 'NAME') {
+      if (typed) {
+        const guess = typed, before = myName;
+        crypto.subtle.digest('SHA-256', new TextEncoder().encode(guess)).then(buf => {
+          const hex = [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+          if (hex !== OWNER_HASH) return;
+          owner = mod = true; save('squidoOwner', true);
+          myName = before; myTag.write(myName); save('squidoNameOk', 1);
+          try { localStorage.setItem('squidoName', myName); } catch (e) {}
+          showScreen(); note('Owner unlocked', 'Open the menu');
+        });
+        myName = typed;
+        myTag.write(myName);
+        try { localStorage.setItem('squidoName', myName); } catch (e) {}
+      }
+    } else changeRoom(typed.slice(0, 8));
+    typed = '';
+  } else if (typed.length < (editing === 'NAME' ? 10 : 8)) typed += key;
+  showScreen();
+}
+let shownRoom = '';
+function showScreenIfRoomChanged() {
+  if (room !== shownRoom) { shownRoom = room; showScreen(); }
+}
+function typing() {
+  for (const h of hands) {
+    let key = null;
+    if (h.grip.visible) {
+      const p = h.grip.position.clone().add(rig.position);
+      const col = Math.floor((p.z - 0.3) / 0.14), row = Math.floor((2.48 - p.x) / 0.14);
+      if (p.y > 0.38 && p.y < 0.53 && KEYS[row]) key = KEYS[row][col] || null;
+    }
+    if (key && key !== h.key) press(key);
+    h.key = key;
+  }
+}
+
+// TUTORIAL: first visit only. A or X = next, side grip = skip
+const PAGES = [
+  ['Press B or Y to teleport', 'back to the tank'],
+  ['Push the floor with your hands', 'to move and jump'],
+  ['Hold a trigger to stick', 'to walls and climb'],
+  ['Catch golden fish for shell dollars', 'The mall is behind you on the left'],
+  ['The computer on your right changes', 'your name and room code'],
+  ['Change modes with the three lines', 'on your left hand']];
+let seen = false;
+try { seen = !!localStorage.getItem('squidoTutorial'); } catch (e) {}
+let page = seen ? -1 : 0, held = {};
+const guide = document.createElement('canvas');
+guide.width = 1024; guide.height = 512;
+const guideTexture = new THREE.CanvasTexture(guide);
+const guideBoard = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.45),
+  new THREE.MeshBasicMaterial({ map: guideTexture, depthTest: false, transparent: true }));
+guideBoard.renderOrder = 998;
+guideBoard.position.set(0, -0.08, -1.1);
+guideBoard.visible = false;
+camera.add(guideBoard);
+function drawPage() {
+  if (page < 0) return;
+  const g = guide.getContext('2d');
+  g.fillStyle = '#123'; g.fillRect(0, 0, 1024, 512);
+  g.textAlign = 'center'; g.fillStyle = '#ffd700'; g.font = 'bold 50px sans-serif';
+  g.fillText('TUTORIAL ' + (page + 1) + ' of ' + PAGES.length, 512, 90);
+  g.fillStyle = '#fff'; g.font = 'bold 48px sans-serif';
+  PAGES[page].forEach((t, i) => g.fillText(t, 512, 220 + i * 75, 980));
+  g.fillStyle = '#7fe0ff'; g.font = '40px sans-serif';
+  g.fillText('A or X: next      Side grip: SKIP', 512, 450);
+  guideTexture.needsUpdate = true;
+}
+drawPage();
+function tutorial() {
+  const down = i => hands.some(h => h.source && h.source.gamepad &&
+    h.source.gamepad.buttons[i] && h.source.gamepad.buttons[i].pressed);
+  const next = down(4), skip = down(1);
+  if (page >= 0 && ((skip && !held.skip) || (next && !held.next))) {
+    page = skip || page === PAGES.length - 1 ? -1 : page + 1;
+    sfx('click');
+    drawPage();
+    if (page < 0) try { localStorage.setItem('squidoTutorial', '1'); } catch (e) {}
+  }
+  held = { next, skip };
+  guideBoard.visible = page >= 0;
+}
+
+// GAME MODES
+let mode = 'story', menuOpen = false, menuHeld = false, touchingMenu = false;
+
+// SUPER SQUID DASH: 15 levels, built far away from the tank
+const X = 1000, LAST = 15;
+let level = 1, crabs = [], levelParts = [], levelBoxes = [];
+try { level = Math.min(LAST, Number(localStorage.getItem('squidoLevel')) || 1); } catch (e) {}
+const clam = shape(new THREE.SphereGeometry(0.5, 20, 14), 0xc77dff, X, 0.85, -18);
+clam.scale.y = 0.5;
+const goalSign = board(1.6, 0.8);
+scene.add(goalSign.mesh);
+
+function ledge(x, z, top, width, depth) {
+  const m = shape(new THREE.BoxGeometry(width, 1, depth), 0xff7f66, X + x, top - 0.5, z);
+  const box = new THREE.Box3().setFromObject(m);
+  blocks.push(box);
+  levelParts.push(m);
+  levelBoxes.push(box);
+}
+function buildLevel() {
+  levelParts.forEach(m => scene.remove(m));
+  levelBoxes.forEach(b => blocks.splice(blocks.indexOf(b), 1));
+  levelParts = []; levelBoxes = []; crabs = [];
+  const count = 3 + Math.floor(level / 2);       // more jumps
+  const gap = 0.45 + level * 0.04;               // wider gaps
+  const width = 2.6 - level * 0.1;               // narrower ledges
+  const depth = 2 - level * 0.07;                // shorter ledges
+  const crabCount = Math.min(count, Math.floor(level / 2)); // more crabs
+  ledge(0, 0, 0, 2.6, 3);
+  let edge = -1.5, x = 0, top = 0;
+  for (let i = 0; i < count; i++) {
+    const z = edge - gap - depth / 2;
+    x = (i % 2 ? -1 : 1) * level * 0.04;         // more zig-zag
+    top += 0.1;
+    ledge(x, z, top, width, depth);
+    if (i >= count - crabCount) {
+      const crab = new THREE.Group();
+      shape(new THREE.SphereGeometry(0.2, 12, 10), 0xd62828, 0, 0, 0, crab).scale.y = 0.6;
+      for (const e of [-0.07, 0.07]) shape(new THREE.SphereGeometry(0.04, 8, 6), 0x000000, e, 0.14, 0.14, crab);
+      crab.position.set(X + x, top + 0.12, z);
+      crab.home = X + x;
+      crab.reach = width / 2 - 0.2;
+      scene.add(crab);
+      crabs.push(crab);
+      levelParts.push(crab);
+    }
+    edge = z - depth / 2;
+  }
+  const end = edge - gap - 1.2;
+  ledge(0, end, top + 0.1, 2.6, 2.4);
+  clam.position.set(X, top + 0.35, end - 0.6);
+  goalSign.mesh.position.set(X, top + 1.6, end - 1.1);
+  goalSign.write(['LEVEL ' + level + ' OF ' + LAST, level % 5 ? 'Touch the clam!' : 'SHELL DOLLARS LEVEL!']);
+}
+buildLevel();
+
+function startCourse() {
+  crabs.forEach(c => c.visible = true);
+  respawn();
+}
+function finishLevel() {
+  if (level % 5 === 0) earn(level * 10, 'LEVEL ' + level + ' DONE!'); // levels 5, 10, 15
+  else {
+    popup.write(['LEVEL ' + level + ' DONE!', 'Next level...']);
+    popupTime = 2;
+    sfx('coin');
+  }
+  level = level === LAST ? 1 : level + 1;
+  try { localStorage.setItem('squidoLevel', level); } catch (e) {}
+  buildLevel();
+  startCourse();
+}
+function setMode(next) {
+  mode = next;
+  spawn.x = mode === 'dash' ? X : 0;
+  spawn.z = mode === 'dash' ? 0 : 1;
+  scene.background.setHex(mode === 'dash' ? 0x6fd3ff : 0x2b1d16);
+  startCourse();
+}
+
+// the menu and its three-line button on your left hand
+function panel(text, w, h) {
+  const c = document.createElement('canvas');
+  c.width = 512; c.height = Math.round(512 * h / w);
+  const g = c.getContext('2d');
+  g.fillStyle = '#123'; g.fillRect(0, 0, c.width, c.height);
+  g.fillStyle = '#fff'; g.textAlign = 'center';
+  g.font = 'bold ' + Math.round(c.height * (text.length < 3 ? 0.8 : 0.4)) + 'px sans-serif';
+  g.fillText(text, 256, c.height * (text.length < 3 ? 0.78 : 0.64), 490);
+  return new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial(
+    { map: new THREE.CanvasTexture(c), side: THREE.DoubleSide }));
+}
+const menuButton = panel('\u2630', 0.08, 0.08);
+menuButton.visible = false;
+rig.add(menuButton);
+const modeMenu = new THREE.Group();
+modeMenu.visible = false;
+scene.add(modeMenu);
+
+function toggleMenu() {
+  menuOpen = !menuOpen;
+  if (menuOpen) openPage('main');
+  modeMenu.visible = menuOpen;
+  sfx('click');
+  if (!menuOpen) return;
+  const yaw = new THREE.Euler().setFromQuaternion(camera.quaternion, 'YXZ').y;
+  modeMenu.position.copy(camera.position).add(rig.position)
+    .add(new THREE.Vector3(-Math.sin(yaw) * 0.7, -0.1, -Math.cos(yaw) * 0.7));
+  modeMenu.rotation.y = yaw;
+}
+function menuTick() {
+  menuButton.visible = false;
+  let stick = false, touch = false;
+  const at = h => h.grip.position.clone().add(rig.position);
+  const left = hands.find((h, i) => h.grip.visible && sideOf(h, i) === -1);
+  if (left) {
+    menuButton.position.copy(left.grip.position).y += 0.11;
+    menuButton.lookAt(camera.position.clone().add(rig.position));
+    menuButton.visible = true;
+  }
+  for (const h of hands) {
+    if (!h.grip.visible) continue;
+    const pad = h.source && h.source.gamepad;
+    if (h === left) stick = !!(pad && pad.buttons[3] && pad.buttons[3].pressed);
+    else if (left && at(h).distanceTo(menuButton.position.clone().add(rig.position)) < 0.1) touch = true;
+  }
+  if ((touch && !touchingMenu) || (stick && !menuHeld)) toggleMenu();
+  touchingMenu = touch;
+  menuHeld = stick;
+  if (!menuOpen) return;
+  modeMenu.updateMatrixWorld();
+  let touched = null;
+  for (const h of hands) {
+    if (!h.grip.visible) continue;
+    const p = modeMenu.worldToLocal(at(h));
+    if (Math.abs(p.z) < 0.08)
+      touched = buttons.find(b => Math.abs(p.x - b.x) < b.w / 2 && Math.abs(p.y - b.y) < 0.055) || touched;
+  }
+  if (touched && !pressLock) { sfx('click'); touched.fn(); }
+  pressLock = !!touched;
+}
+let noiseWait = 6;
+function gorillaNoise(dt) {
+  if (mode !== 'story' || (noiseWait -= dt) > 0) return;
+  noiseWait = 8 + Math.random() * 12;
+  // "ooh ooh ah ah", or a chest beat
+  const call = Math.random() < 0.6
+    ? [['hoo', 0], ['hoo', 250], ['haa', 500], ['haa', 750]]
+    : [['thump', 0], ['thump', 130], ['thump', 260], ['thump', 390], ['thump', 520]];
+  call.forEach(([name, wait]) => setTimeout(() => sfx(name), wait));
+}
+function courseTick() {
+  if (mode !== 'dash') return;
+  const head = camera.position.clone().add(rig.position);
+  const reach = hands.filter(h => h.grip.visible).map(h => h.grip.position.clone().add(rig.position));
+  const near = (o, d) => reach.concat(head).some(p => p.distanceTo(o.position) < d);
+  for (const c of crabs) {
+    c.position.x = c.home + Math.sin(performance.now() / (750 - level * 25) + c.position.z) * c.reach;
+    if (!c.visible) continue;
+    if (reach.some(p => p.distanceTo(c.position) < 0.3)) { c.visible = false; sfx('tap'); }
+    else if (Math.hypot(head.x - c.position.x, head.z - c.position.z) < 0.35 &&
+             head.y - c.position.y < 0.8) { startCourse(); return; }
+  }
+  if (near(clam, 0.65)) { finishLevel(); return; }
+  if (rig.position.y < -4) startCourse();
+}
+
+// PLAYERS, FRIENDS and MOD MENU
+const OWNER_HASH = '9213fc64eae0bcab6f8ac48965c94f3a58aa1844bc707e2eb3c32c6ce88bc23f';
+function load(key, start) {
+  try { return JSON.parse(localStorage.getItem(key)) || start; } catch (e) { return start; }
+}
+function save(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) {}
+}
+const myId = load('squidoId', 'u' + Math.random().toString(36).slice(2, 12));
+save('squidoId', myId);
+const friends = load('squidoFriends', {}), muted = load('squidoMuted', {}), banned = load('squidoBanned', {});
+let owner = load('squidoOwner', false), mod = owner, fly = false, longArms = false, hammerOn = false;
+let buttons = [], pressLock = false;
+
+function note(a, b) { popup.write([a, b]); popupTime = 3; }
+function openPage(page) {
+  while (modeMenu.children.length) modeMenu.remove(modeMenu.children[0]);
+  buttons = [];
+  const rows = [];
+  const back = ['BACK', () => openPage('main')];
+  const go = m => () => { toggleMenu(); setMode(m); };
+  if (page === 'main') {
+    rows.push(['STORY MODE', go('story')], ['SUPER SQUID DASH', go('dash')],
+      ['PLAYERS', () => openPage('players')], ['FRIENDS', () => openPage('friends')]);
+    if (mod) rows.push(['MOD MENU', () => openPage('mod')]);
+  }
+  const lines = rows.map(r => [r]);
+  if (page === 'players') {
+    lines.push([[myName + ' (YOU)']]);
+    others.forEach(o => {
+      const line = [[o.name],
+        [muted[o.uid] ? 'UNMUTE' : 'MUTE', () => {
+          if (muted[o.uid]) delete muted[o.uid]; else muted[o.uid] = 1;
+          save('squidoMuted', muted); openPage(page);
+        }],
+        ['REPORT', () => {
+          muted[o.uid] = 1; save('squidoMuted', muted);
+          others.forEach(m => { if (m.own) sendTo(m.peerId, { what: 'report', about: o.name }); });
+          note('Reported and hidden', 'Tell a grown-up too'); openPage(page);
+        }],
+        [friends[o.uid] ? 'FRIENDS' : 'FRIEND', () => {
+          friends[o.uid] = o.name; save('squidoFriends', friends);
+          sendTo(o.peerId, { what: 'friend', about: myName }); openPage(page);
+        }]];
+      if (owner) line.push(['GIVE MOD', () => { sendTo(o.peerId, { what: 'mod' }); note('Mod menu given to', o.name); }]);
+      lines.push(line);
+    });
+  }
+  if (page === 'friends') {
+    for (const id in friends) lines.push([[friends[id]], ['JOIN', () => joinFriend(id)],
+      ['REMOVE', () => { delete friends[id]; save('squidoFriends', friends); openPage(page); }]]);
+    if (!lines.length) lines.push([['NO FRIENDS YET']]);
+  }
+  if (page === 'mod') {
+    lines.push([[fly ? 'FLY: ON' : 'FLY: OFF', () => { fly = !fly; openPage(page); }]],
+      [[longArms ? 'LONG ARMS: ON' : 'LONG ARMS: OFF', () => { longArms = !longArms; openPage(page); }]],
+      [[hammerOn ? 'BAN HAMMER: ON' : 'BAN HAMMER: OFF', () => { hammerOn = !hammerOn; openPage(page); }]]);
+  }
+  if (page !== 'main') lines.push([back]);
+  lines.forEach((line, r) => {
+    const widths = line.map((c, i) => line.length === 1 ? 0.6 : i ? 0.2 : 0.3);
+    let x = -widths.reduce((a, b) => a + b, 0) / 2;
+    line.forEach(([text, fn], i) => {
+      const w = widths[i], m = panel(text, w - 0.01, 0.1);
+      const y = (lines.length - 1) * 0.06 - r * 0.12;
+      m.position.set(x + w / 2, y, 0);
+      modeMenu.add(m);
+      if (fn) buttons.push({ x: x + w / 2, y, w, fn });
+      x += w;
+    });
+  });
+}
+
+// private messages between two players, passed along by the host
+function sendTo(to, msg) {
+  if (!peer) return;
+  Object.assign(msg, { type: 'to', to, from: peer.id });
+  if (isHost) route(msg); else if (conns[0]) conns[0].send(msg);
+}
+function route(d) {
+  if (peer && d.to === peer.id) return receive(d);
+  if (isHost) conns.forEach(c => { if (c.peer === d.to && c.open) c.send(d); });
+}
+function receive(d) {
+  const who = clean(d.about);
+  if (d.what === 'friend') note(who + ' added you', 'Tap FRIEND on them in PLAYERS');
+  if (d.what === 'report' && owner) note('REPORT about', who);
+  if (d.what === 'mod') { mod = true; note('You got the', 'MOD MENU!'); }
+  if (d.what === 'ban' && !owner) {
+    banned[room] = 1; save('squidoBanned', banned);
+    changeRoom('');
+    note('You were banned', 'from that room');
+  }
+}
+
+// friends can find your room, but only if you added each other
+let beacon = null;
+function startBeacon() {
+  if (beacon) return;
+  beacon = new Peer('squidovr-me-' + myId);
+  beacon.on('connection', c => c.on('data', d => { if (friends[d.uid]) c.send({ room }); }));
+  beacon.on('error', () => {});
+}
+function joinFriend(id) {
+  if (!beacon) return;
+  note('Looking for', friends[id]);
+  const c = beacon.connect('squidovr-me-' + id);
+  c.on('open', () => c.send({ uid: myId }));
+  c.on('data', d => {
+    const code = clean(d.room).slice(0, 8);
+    if (code) { note('Joining room', code); changeRoom(code); }
+    else note('Your friend is', 'playing alone');
+    c.close();
+  });
+}
+
+// mod powers
+const hammer = new THREE.Group();
+shape(new THREE.CylinderGeometry(0.02, 0.02, 0.45, 8), 0x8b5a2b, 0, 0, -0.22, hammer).rotation.x = Math.PI / 2;
+shape(new THREE.BoxGeometry(0.28, 0.15, 0.15), 0xff2222, 0, 0, -0.47, hammer);
+rig.add(hammer);
+function modTick(dt) {
+  hammer.visible = false;
+  const right = hands.find((h, i) => h.grip.visible && sideOf(h, i) === 1);
+  if (hammerOn && right) {
+    hammer.visible = true;
+    hammer.position.copy(right.grip.position);
+    hammer.quaternion.copy(right.grip.quaternion);
+    hammer.updateMatrixWorld(true);
+    const tip = hammer.localToWorld(new THREE.Vector3(0, 0, -0.47));
+    others.forEach(o => {
+      if (!o.own && tip.distanceTo(o.parts[0].position) < 0.45 && performance.now() - (o.hit || 0) > 3000) {
+        o.hit = performance.now();
+        sfx('thump');
+        sendTo(o.peerId, { what: 'ban' });
+        note('BANNED', o.name);
+      }
+    });
+  }
+  // flying: hold the right trigger to go where you look
+  const pad = right && right.source && right.source.gamepad;
+  if (fly && pad && pad.buttons[0].pressed) {
+    rig.position.addScaledVector(new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion), 4 * dt);
+    velocity.set(0, 0, 0);
+    recent.length = 0;
+  }
+}
+
+const button = document.getElementById('vr');
+button.onclick = async () => {
+  const Sound = window.AudioContext || window.webkitAudioContext;
+  if (Sound && !audio) audio = new Sound();
+  if (!navigator.xr) return alert('Open this page in the Quest browser.');
+  try {
+    const session = await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor'] });
+    await renderer.xr.setSession(session);
+    join();
+    startBeacon();
+    splashTime = 3;
+    splash.visible = true;
+    respawn();
+  } catch (e) { alert('Could not start VR: ' + e.message); }
+};
+
+const clock = new THREE.Clock();
+respawn();
+camera.position.set(0, 1.6, 0);
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.05);
+  swim(dt);
+  if (longArms && renderer.xr.isPresenting) for (const h of hands) {
+    h.grip.position.sub(camera.position).multiplyScalar(1.8).add(camera.position);
+    h.grip.updateMatrix();
+  }
+  displays.visible = rig.position.x < 0 && rig.position.z > 0; // saves speed
+  moveArms();
+  // the mirror only works while you're in the locker room, to save speed
+  const head_ = camera.position.clone().add(rig.position);
+  mirror.visible = head_.x > 5.6 && head_.x < 9.8 && head_.z > -9.6 && head_.z < -6;
+  if (renderer.xr.isPresenting && dt > 0) {
+    if (splashTime > 0) { splashTime -= dt; splash.visible = splashTime > 0; }
+    else { menuTick(); if (!menuOpen) { update(dt); chase(dt); courseTick(); gorillaNoise(dt); modTick(dt); } hideMuted(); }
+    colorStation(); goldTick(dt); if (splashTime <= 0) { tutorial(); typing(); showScreenIfRoomChanged(); } network(performance.now()); }
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>
